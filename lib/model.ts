@@ -41,7 +41,7 @@ export interface ModelConstants {
 export const MODEL: ModelConstants = {
   huber_lambda: 1.0,
   cov_lambda: 25.0,
-  odds_lambda: 2.0,
+  odds_lambda: 3.0,
   cat_prior: 6.0,
   airdrop_pool_pct: 0.12,
   active_tvl_boost: 3.0,
@@ -193,6 +193,7 @@ export interface ExcludedRow {
 export interface UniversePoint {
   s: string; // slug
   c: string; // category
+  ch: string[]; // chains
   t: number; // tvl_usd
   a: number; // age_days
   l: number; // listed_at ? 1 : 0
@@ -465,6 +466,7 @@ function fitModels(snapshot: Snapshot, model: ModelConstants) {
 
   const buildOddsHelpers = (subset: SnapshotProtocol[]) => {
     const catStats: Record<string, { pos: number; total: number }> = {};
+    const chStats: Record<string, { pos: number; total: number }> = {};
     let posSum = 0;
     for (const p of subset) {
       const y = hasToken(p);
@@ -474,6 +476,12 @@ function fitModels(snapshot: Snapshot, model: ModelConstants) {
       st.pos += y;
       st.total += 1;
       catStats[c] = st;
+      for (const ch of p.chains) {
+        const cst = chStats[ch] ?? { pos: 0, total: 0 };
+        cst.pos += y;
+        cst.total += 1;
+        chStats[ch] = cst;
+      }
     }
     const baseRate = posSum / Math.max(1, subset.length);
     const baseLogit = Math.log(baseRate / Math.max(1e-6, 1 - baseRate));
@@ -482,17 +490,28 @@ function fitModels(snapshot: Snapshot, model: ModelConstants) {
       const st = catStats[c] ?? { pos: 0, total: 0 };
       const sr = (st.pos + model.cat_prior * baseRate) / (st.total + model.cat_prior);
       const catLogit = Math.log(sr / Math.max(1e-6, 1 - sr)) - baseLogit;
+      let chSum = 0;
+      for (const ch of p.chains) {
+        const cst = chStats[ch] ?? { pos: 0, total: 0 };
+        const cr = (cst.pos + 10 * baseRate) / (cst.total + 10);
+        chSum += Math.log(cr / Math.max(1e-6, 1 - cr)) - baseLogit;
+      }
+      const avgChLogit = p.chains.length > 0 ? chSum / p.chains.length : 0;
+      const ltvl = Math.log10(Math.max(1, p.tvl_usd)) - 7.5;
       return [
         1,
-        Math.log10(Math.max(1, p.tvl_usd)) - 7.5,
+        ltvl,
+        ltvl * ltvl,
         Math.log10(ageFor(p)) - 2.5,
         p.listed_at ? 1 : 0,
         Math.log10(1 + Math.min(10, p.chains.length)) - 0.3,
         clamp((p.change_7d ?? 0) / 100, -0.5, 1.5),
+        p.change_7d === null ? 1 : 0,
         catLogit,
+        avgChLogit,
       ];
     };
-    return { catStats, baseRate, featurize };
+    return { catStats, chStats, baseRate, featurize };
   };
 
   // 5-fold CV for Token Odds
@@ -582,6 +601,7 @@ function fitModels(snapshot: Snapshot, model: ModelConstants) {
   const universePoints: UniversePoint[] = cleanUniverse.map((p) => ({
     s: p.slug,
     c: p.category ?? 'Other',
+    ch: p.chains,
     t: p.tvl_usd,
     a: ageFor(p),
     l: p.listed_at ? 1 : 0,
@@ -772,11 +792,18 @@ export function farmSteps(p: SnapshotProtocol, econ: FarmEcon): FarmStep[] {
     });
   }
 
-  steps.push({
-    text: `Hold uninterrupted for ${econ.hold_days} days (${econ.verdict}: est. $${econ.est_airdrop_usd.toFixed(0)} return vs $${econ.total_cost_usd.toFixed(2)} total cost = ${econ.hourly_ev_usd >= 0 ? '+$' : '-$'}${Math.abs(econ.hourly_ev_usd).toFixed(1)}/hr).`,
-    cost: `$${econ.total_cost_usd.toFixed(2)} gas + 4% opportunity cost`,
-    time: `${econ.hold_days} days (${econ.total_hours}h active)`,
-  });
+  steps.push(
+    {
+      text: `Hold uninterrupted for ${econ.hold_days} days (${econ.verdict}: est. $${econ.est_airdrop_usd.toFixed(0)} return vs $${econ.total_cost_usd.toFixed(2)} total cost = ${econ.hourly_ev_usd >= 0 ? '+$' : '-$'}${Math.abs(econ.hourly_ev_usd).toFixed(1)}/hr).`,
+      cost: `$${econ.total_cost_usd.toFixed(2)} gas + 4% opportunity cost`,
+      time: `${econ.hold_days} days (${econ.total_hours}h active)`,
+    },
+    {
+      text: `At TGE, verify ${p.name}'s official claim contract from its protocol domain before claiming and unwinding the farming wallet.`,
+      cost: `$${gas.txUsd.toFixed(2)} claim gas only`,
+      time: '10 minutes',
+    },
+  );
 
   return steps;
 }

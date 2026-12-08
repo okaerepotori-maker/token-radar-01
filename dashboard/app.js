@@ -117,11 +117,15 @@
 
   function refitOddsModel(lambda) {
     var u = DATA.universe || [];
-    var catStats = {}, posSum = 0;
+    var catStats = {}, chStats = {}, posSum = 0;
     u.forEach(function (p) {
       posSum += p.y;
       var st = catStats[p.c] || { pos: 0, total: 0 };
       st.pos += p.y; st.total += 1; catStats[p.c] = st;
+      (p.ch || []).forEach(function (ch) {
+        var cst = chStats[ch] || { pos: 0, total: 0 };
+        cst.pos += p.y; cst.total += 1; chStats[ch] = cst;
+      });
     });
     var baseRate = posSum / Math.max(1, u.length);
     var baseLogit = Math.log(baseRate / Math.max(1e-6, 1 - baseRate));
@@ -129,10 +133,18 @@
       var st = catStats[p.c] || { pos: 0, total: 0 };
       var sr = (st.pos + defModel.cat_prior * baseRate) / (st.total + defModel.cat_prior);
       var catLogit = Math.log(sr / Math.max(1e-6, 1 - sr)) - baseLogit;
-      return [1, Math.log10(Math.max(1, p.t)) - 7.5, Math.log10(p.a) - 2.5, p.l, Math.log10(1 + Math.min(10, p.n)) - 0.3, clamp((p.g === null ? 0 : p.g) / 100, -0.5, 1.5), catLogit];
+      var chSum = 0;
+      (p.ch || []).forEach(function (ch) {
+        var cst = chStats[ch] || { pos: 0, total: 0 };
+        var cr = (cst.pos + 10 * baseRate) / (cst.total + 10);
+        chSum += Math.log(cr / Math.max(1e-6, 1 - cr)) - baseLogit;
+      });
+      var avgCh = p.ch && p.ch.length ? chSum / p.ch.length : 0;
+      var lt = Math.log10(Math.max(1, p.t)) - 7.5;
+      return [1, lt, lt * lt, Math.log10(p.a) - 2.5, p.l, Math.log10(1 + Math.min(10, p.n)) - 0.3, clamp((p.g === null ? 0 : p.g) / 100, -0.5, 1.5), p.g === null ? 1 : 0, catLogit, avgCh];
     };
     var w = fitLogisticIRLS(u.map(feat), u.map(function (p) { return p.y; }), lambda).map(function (v) { return Math.round(v * 1e4) / 1e4; });
-    return { w: w, baseRate: baseRate, baseLogit: baseLogit, catStats: catStats };
+    return { w: w, baseRate: baseRate, baseLogit: baseLogit, catStats: catStats, chStats: chStats };
   }
 
   function isDefaultModel() {
@@ -151,8 +163,16 @@
     var st = browserOddsFit.catStats[row.category || 'Other'] || { pos: 0, total: 0 };
     var sr = (st.pos + defModel.cat_prior * browserOddsFit.baseRate) / (st.total + defModel.cat_prior);
     var catLogit = Math.log(sr / Math.max(1e-6, 1 - sr)) - browserOddsFit.baseLogit;
+    var chSum = 0, chs = row.chains || [];
+    chs.forEach(function (ch) {
+      var cst = browserOddsFit.chStats[ch] || { pos: 0, total: 0 };
+      var cr = (cst.pos + 10 * browserOddsFit.baseRate) / (cst.total + 10);
+      chSum += Math.log(cr / Math.max(1e-6, 1 - cr)) - browserOddsFit.baseLogit;
+    });
+    var avgCh = chs.length ? chSum / chs.length : 0;
     var age = row.age_days === null || row.age_days === undefined ? 365 : Math.max(7, row.age_days);
-    return [1, Math.log10(Math.max(1, row.tvl_usd)) - 7.5, Math.log10(age) - 2.5, row.listed_at ? 1 : 0, Math.log10(1 + Math.min(10, (row.chains || []).length)) - 0.3, clamp((row.change_7d === null ? 0 : row.change_7d) / 100, -0.5, 1.5), catLogit];
+    var lt = Math.log10(Math.max(1, row.tvl_usd)) - 7.5;
+    return [1, lt, lt * lt, Math.log10(age) - 2.5, row.listed_at ? 1 : 0, Math.log10(1 + Math.min(10, chs.length)) - 0.3, clamp((row.change_7d === null ? 0 : row.change_7d) / 100, -0.5, 1.5), row.change_7d === null ? 1 : 0, catLogit, avgCh];
   }
 
   function gasProfile(chain) {
@@ -217,11 +237,18 @@
       var second = p.chains[1];
       steps.push({ text: 'Mirror a $' + Math.round(cap * 0.35) + ' secondary position on ' + second + ' to qualify if snapshots weight multi-chain activity.', cost: '$' + Math.round(cap * 0.35) + ' secondary deposit + ' + gasProfile(second).label, time: '15 minutes' });
     }
-    steps.push({
-      text: 'Hold uninterrupted for ' + econ.hold_days + ' days (' + econ.verdict + ': est. $' + econ.est_airdrop_usd.toFixed(0) + ' return vs $' + econ.total_cost_usd.toFixed(2) + ' total cost = ' + (econ.hourly_ev_usd >= 0 ? '+$' : '-$') + Math.abs(econ.hourly_ev_usd).toFixed(1) + '/hr).',
-      cost: '$' + econ.total_cost_usd.toFixed(2) + ' gas + 4% opportunity cost',
-      time: econ.hold_days + ' days (' + econ.total_hours + 'h active)'
-    });
+    steps.push(
+      {
+        text: 'Hold uninterrupted for ' + econ.hold_days + ' days (' + econ.verdict + ': est. $' + econ.est_airdrop_usd.toFixed(0) + ' return vs $' + econ.total_cost_usd.toFixed(2) + ' total cost = ' + (econ.hourly_ev_usd >= 0 ? '+$' : '-$') + Math.abs(econ.hourly_ev_usd).toFixed(1) + '/hr).',
+        cost: '$' + econ.total_cost_usd.toFixed(2) + ' gas + 4% opportunity cost',
+        time: econ.hold_days + ' days (' + econ.total_hours + 'h active)'
+      },
+      {
+        text: 'At TGE, verify ' + p.name + "'s official claim contract from its protocol domain before claiming and unwinding the farming wallet.",
+        cost: '$' + gas.txUsd.toFixed(2) + ' claim gas only',
+        time: '10 minutes'
+      }
+    );
     return steps;
   }
 
@@ -374,7 +401,7 @@
   }
 
   function renderSizeCurveSvg(scored) {
-    var W = 720, H = 148, padL = 44, padR = 14, padT = 10, padB = 22;
+    var W = 720, H = 126, padL = 44, padR = 14, padT = 8, padB = 20;
     var xMin = 6.5, xMax = 10.2, yMin = 5.0, yMax = 9.8;
     function sx(lx) { return padL + ((clamp(lx, xMin, xMax) - xMin) / (xMax - xMin)) * (W - padL - padR); }
     function sy(ly) { return H - padB - ((clamp(ly, yMin, yMax) - yMin) / (yMax - yMin)) * (H - padT - padB); }
@@ -715,7 +742,14 @@
     var tierCls = row.tier === 'watchlist' ? 'wl' : row.tier === 'parent' ? 'sub' : 'early';
     var vCls = econ.verdict === 'STRONG FARM' ? 'strong' : econ.verdict === 'SELECTIVE' ? 'selective' : 'diluted';
     var w = browserOddsFit.w;
-    var contribFmt = function (idx) { var d = w[idx] * xOdds[idx]; return (d >= 0 ? '+' : '') + d.toFixed(2) + ' logit'; };
+    var drvPill = function (label, val) {
+      return el('div', { class: 'drv-pill' }, el('span', { text: label }), el('b', { class: val >= 0 ? 'pos' : 'neg', text: (val >= 0 ? '+' : '') + val.toFixed(2) }));
+    };
+    var dTvl = w[1] * xOdds[1] + w[2] * xOdds[2];
+    var dAge = w[3] * xOdds[3] + w[4] * xOdds[4];
+    var dCh = w[5] * xOdds[5] + w[9] * xOdds[9];
+    var dGr = w[6] * xOdds[6] + w[7] * xOdds[7];
+    var dCat = w[8] * xOdds[8];
 
     dialog.appendChild(el('div', { class: 'detail-head' },
       el('div', null,
@@ -736,10 +770,16 @@
       el('h3', { text: 'Two-Stage Empirical Valuation (Browser-Refitted)' }),
       el('div', { class: 'eq-grid' },
         el('div', { class: 'eq-row' }, el('span', { text: 'Stage A: Cond. Mcap (TVL^' + beta[1].toFixed(3) + ' on ' + fmtUsd(row.tvl_usd) + ')' }), el('b', { text: fmtUsd(row.active_cond) })),
-        el('div', { class: 'eq-row' }, el('span', { text: 'Stage B Odds Drivers: TVL / Age / Growth / Chains / Cat' }), el('b', { text: contribFmt(1) + ', ' + contribFmt(2) + ', ' + contribFmt(5) + ', ' + contribFmt(4) + ', ' + contribFmt(6) })),
         el('div', { class: 'eq-row' }, el('span', { text: 'Stage B: Token Launch Odds (' + fmtPct(row.change_7d) + ' 7d · ' + fmtAge(row.age_days) + ')' }), el('b', { text: (refitOdds * 100).toFixed(1) + '%' })),
         el('div', { class: 'eq-row total' }, el('span', { text: 'Implied EV (Cond. Mcap x Odds)' }), el('b', { text: fmtUsd(row.active_implied) })),
         el('div', { class: 'eq-row' }, el('span', { text: 'OOF Residual Band (P25-P75)' }), el('b', { text: fmtUsd(row.low_usd) + ' - ' + fmtUsd(row.high_usd) }))
+      ),
+      el('div', { class: 'drv-bar' },
+        drvPill('TVL Logit', dTvl),
+        drvPill('Age Logit', dAge),
+        drvPill('7d Logit', dGr),
+        drvPill('Chain Logit', dCh),
+        drvPill('Cat Logit', dCat)
       ),
       el('div', { class: 'parity', text: 'Browser Huber + IRLS refit parity: ' + fmtUsd(refitImplied) + (isDefaultModel() && Math.abs(refitImplied - row.implied_value_usd) / Math.max(1, row.implied_value_usd) < 0.002 ? ' (exact match with board.json)' : ' (sandbox active)') })
     ));

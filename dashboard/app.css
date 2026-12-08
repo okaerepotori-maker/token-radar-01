@@ -70,15 +70,15 @@ button { cursor: pointer; }
 .chart-head h2 { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); white-space: nowrap; }
 .chart-legend { display: flex; gap: 10px; font-size: 10.5px; color: var(--muted); font-family: var(--font-mono); white-space: nowrap; }
 .dot-i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
-.scatter-svg { width: 100%; height: 148px; display: block; background: var(--bg); border-radius: var(--r-sm); border: 1px solid var(--border); }
+.scatter-svg { width: 100%; height: 126px; display: block; background: var(--bg); border-radius: var(--r-sm); border: 1px solid var(--border); }
 
-.kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
 .kpi {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
-  padding: 9px 12px; display: grid; gap: 2px; align-content: center;
+  padding: 7px 11px; display: grid; gap: 1px; align-content: center;
 }
-.kpi-label { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-.kpi-val { font-family: var(--font-mono); font-size: 17.5px; font-weight: 600; }
+.kpi-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.kpi-val { font-family: var(--font-mono); font-size: 17px; font-weight: 600; }
 .kpi-sub { font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
 .kpi-val.accent { color: var(--accent); }
 .kpi-val.amber { color: var(--amber); }
@@ -178,6 +178,10 @@ tbody tr[data-selected="true"] { background: var(--accent-dim); }
 .econ-box { background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 7px 9px; }
 .econ-box span { display: block; font-size: 10.5px; color: var(--muted); }
 .econ-box b { font-family: var(--font-mono); font-size: 13.5px; }
+.drv-bar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-top: 4px; }
+.drv-pill { background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px; padding: 4px 6px; text-align: center; font-family: var(--font-mono); }
+.drv-pill span { display: block; font-size: 9.5px; color: var(--muted); }
+.drv-pill b { font-size: 11px; }
 .parity { margin-top: 6px; font-size: 11.5px; color: var(--accent); font-family: var(--font-mono); }
 
 .steps-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 7px; }
