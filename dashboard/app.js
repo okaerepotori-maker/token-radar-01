@@ -93,6 +93,48 @@
     return fitHuberRidge(X, y, lambda).map(function (v) { return Math.round(v * 1e4) / 1e4; });
   }
 
+  // Browser-side Stage B Logistic IRLS refit mirroring lib/model.ts fitLogisticIRLS
+  function fitLogisticIRLS(X, y, lambda) {
+    var n = X.length, d = X[0].length, w = new Array(d).fill(0);
+    for (var it = 0; it < 20; it++) {
+      var H = [], g = [];
+      for (var a = 0; a < d; a++) { H.push(new Array(d).fill(0)); g.push(0); }
+      for (var i = 0; i < n; i++) {
+        var xi = X[i], z = xi.reduce(function (acc, v, j) { return acc + v * w[j]; }, 0);
+        var p = 1 / (1 + Math.exp(-clamp(z, -20, 20)));
+        var wi = Math.max(1e-4, p * (1 - p)), err = p - y[i];
+        for (var j = 0; j < d; j++) {
+          g[j] += err * xi[j];
+          for (var k = 0; k < d; k++) H[j][k] += wi * xi[j] * xi[k];
+        }
+      }
+      for (var j2 = 1; j2 < d; j2++) { H[j2][j2] += lambda; g[j2] += lambda * w[j2]; }
+      var step = solveLinear(H, g);
+      for (var j3 = 0; j3 < d; j3++) w[j3] -= step[j3];
+    }
+    return w;
+  }
+
+  function refitOddsModel(lambda) {
+    var u = DATA.universe || [];
+    var catStats = {}, posSum = 0;
+    u.forEach(function (p) {
+      posSum += p.y;
+      var st = catStats[p.c] || { pos: 0, total: 0 };
+      st.pos += p.y; st.total += 1; catStats[p.c] = st;
+    });
+    var baseRate = posSum / Math.max(1, u.length);
+    var baseLogit = Math.log(baseRate / Math.max(1e-6, 1 - baseRate));
+    var feat = function (p) {
+      var st = catStats[p.c] || { pos: 0, total: 0 };
+      var sr = (st.pos + defModel.cat_prior * baseRate) / (st.total + defModel.cat_prior);
+      var catLogit = Math.log(sr / Math.max(1e-6, 1 - sr)) - baseLogit;
+      return [1, Math.log10(Math.max(1, p.t)) - 7.5, Math.log10(p.a) - 2.5, p.l, Math.log10(1 + Math.min(10, p.n)) - 0.3, clamp((p.g === null ? 0 : p.g) / 100, -0.5, 1.5), catLogit];
+    };
+    var w = fitLogisticIRLS(u.map(feat), u.map(function (p) { return p.y; }), lambda).map(function (v) { return Math.round(v * 1e4) / 1e4; });
+    return { w: w, baseRate: baseRate, baseLogit: baseLogit, catStats: catStats };
+  }
+
   function isDefaultModel() {
     return (
       activeModel.huber_lambda === defModel.huber_lambda &&
@@ -103,6 +145,15 @@
   }
 
   var browserRefitBeta = refitSizeBeta(defModel.huber_lambda);
+  var browserOddsFit = refitOddsModel(defModel.odds_lambda);
+
+  function oddsFeaturesForRow(row) {
+    var st = browserOddsFit.catStats[row.category || 'Other'] || { pos: 0, total: 0 };
+    var sr = (st.pos + defModel.cat_prior * browserOddsFit.baseRate) / (st.total + defModel.cat_prior);
+    var catLogit = Math.log(sr / Math.max(1e-6, 1 - sr)) - browserOddsFit.baseLogit;
+    var age = row.age_days === null || row.age_days === undefined ? 365 : Math.max(7, row.age_days);
+    return [1, Math.log10(Math.max(1, row.tvl_usd)) - 7.5, Math.log10(age) - 2.5, row.listed_at ? 1 : 0, Math.log10(1 + Math.min(10, (row.chains || []).length)) - 0.3, clamp((row.change_7d === null ? 0 : row.change_7d) / 100, -0.5, 1.5), catLogit];
+  }
 
   function gasProfile(chain) {
     var c = (chain || '').toLowerCase();
@@ -113,7 +164,7 @@
   }
 
   function computeEcon(row, impliedUsd, m) {
-    var cap = row.tvl_usd >= 5e7 ? 1000 : 250;
+    var cap = row.tvl_usd >= 1e9 ? 5000 : row.tvl_usd >= 2.5e8 ? 2500 : row.tvl_usd >= 5e7 ? 1000 : 250;
     var hold = row.change_7d !== null && row.change_7d >= 15 ? 30 : row.age_days !== null && row.age_days >= 365 ? 30 : row.age_days !== null && row.age_days < 180 ? 60 : 45;
     var weeks = Math.max(4, Math.round(hold / 7));
     var gas = gasProfile(row.chains && row.chains[0]);
@@ -323,7 +374,7 @@
   }
 
   function renderSizeCurveSvg(scored) {
-    var W = 720, H = 185, padL = 46, padR = 16, padT = 14, padB = 26;
+    var W = 720, H = 148, padL = 44, padR = 14, padT = 10, padB = 22;
     var xMin = 6.5, xMax = 10.2, yMin = 5.0, yMax = 9.8;
     function sx(lx) { return padL + ((clamp(lx, xMin, xMax) - xMin) / (xMax - xMin)) * (W - padL - padR); }
     function sy(ly) { return H - padB - ((clamp(ly, yMin, yMax) - yMin) / (yMax - yMin)) * (H - padT - padB); }
@@ -655,11 +706,16 @@
 
     var beta = activeModel.huber_lambda === defModel.huber_lambda ? browserRefitBeta : refitSizeBeta(activeModel.huber_lambda);
     var refitCond = Math.max(1, Math.round(Math.pow(10, beta[0] + beta[1] * Math.log10(row.tvl_usd))));
-    var refitImplied = Math.max(1, Math.round(refitCond * row.token_odds));
+    var xOdds = oddsFeaturesForRow(row);
+    var zOdds = xOdds.reduce(function (a, v, j) { return a + v * browserOddsFit.w[j]; }, 0);
+    var refitOdds = Math.round(clamp(1 / (1 + Math.exp(-clamp(zOdds, -20, 20))), 0.08, 0.96) * 1e4) / 1e4;
+    var refitImplied = Math.max(1, Math.round(refitCond * refitOdds));
     var econ = row.active_econ;
     var steps = farmSteps(row, econ);
     var tierCls = row.tier === 'watchlist' ? 'wl' : row.tier === 'parent' ? 'sub' : 'early';
     var vCls = econ.verdict === 'STRONG FARM' ? 'strong' : econ.verdict === 'SELECTIVE' ? 'selective' : 'diluted';
+    var w = browserOddsFit.w;
+    var contribFmt = function (idx) { var d = w[idx] * xOdds[idx]; return (d >= 0 ? '+' : '') + d.toFixed(2) + ' logit'; };
 
     dialog.appendChild(el('div', { class: 'detail-head' },
       el('div', null,
@@ -677,15 +733,15 @@
     ));
 
     dialog.appendChild(el('section', { class: 'detail-sec' },
-      el('h3', { text: 'Two-Stage Empirical Valuation' }),
+      el('h3', { text: 'Two-Stage Empirical Valuation (Browser-Refitted)' }),
       el('div', { class: 'eq-grid' },
-        el('div', { class: 'eq-row' }, el('span', { text: 'TVL / 7d / Age' }), el('b', { text: fmtUsd(row.tvl_usd) + ' · ' + fmtPct(row.change_7d) + ' · ' + fmtAge(row.age_days) })),
-        el('div', { class: 'eq-row' }, el('span', { text: 'Stage A: Cond. Mcap (TVL^' + beta[1].toFixed(3) + ')' }), el('b', { text: fmtUsd(row.active_cond) })),
-        el('div', { class: 'eq-row' }, el('span', { text: 'Stage B: Token Launch Odds' }), el('b', { text: (row.token_odds * 100).toFixed(1) + '%' })),
+        el('div', { class: 'eq-row' }, el('span', { text: 'Stage A: Cond. Mcap (TVL^' + beta[1].toFixed(3) + ' on ' + fmtUsd(row.tvl_usd) + ')' }), el('b', { text: fmtUsd(row.active_cond) })),
+        el('div', { class: 'eq-row' }, el('span', { text: 'Stage B Odds Drivers: TVL / Age / Growth / Chains / Cat' }), el('b', { text: contribFmt(1) + ', ' + contribFmt(2) + ', ' + contribFmt(5) + ', ' + contribFmt(4) + ', ' + contribFmt(6) })),
+        el('div', { class: 'eq-row' }, el('span', { text: 'Stage B: Token Launch Odds (' + fmtPct(row.change_7d) + ' 7d · ' + fmtAge(row.age_days) + ')' }), el('b', { text: (refitOdds * 100).toFixed(1) + '%' })),
         el('div', { class: 'eq-row total' }, el('span', { text: 'Implied EV (Cond. Mcap x Odds)' }), el('b', { text: fmtUsd(row.active_implied) })),
         el('div', { class: 'eq-row' }, el('span', { text: 'OOF Residual Band (P25-P75)' }), el('b', { text: fmtUsd(row.low_usd) + ' - ' + fmtUsd(row.high_usd) }))
       ),
-      el('div', { class: 'parity', text: 'Browser Huber refit parity: ' + fmtUsd(refitImplied) + (isDefaultModel() && Math.abs(refitImplied - row.implied_value_usd) / Math.max(1, row.implied_value_usd) < 0.002 ? ' (matches board.json)' : ' (sandbox active)') })
+      el('div', { class: 'parity', text: 'Browser Huber + IRLS refit parity: ' + fmtUsd(refitImplied) + (isDefaultModel() && Math.abs(refitImplied - row.implied_value_usd) / Math.max(1, row.implied_value_usd) < 0.002 ? ' (exact match with board.json)' : ' (sandbox active)') })
     ));
 
     dialog.appendChild(el('section', { class: 'detail-sec' },

@@ -190,6 +190,17 @@ export interface ExcludedRow {
   reason: string;
 }
 
+export interface UniversePoint {
+  s: string; // slug
+  c: string; // category
+  t: number; // tvl_usd
+  a: number; // age_days
+  l: number; // listed_at ? 1 : 0
+  n: number; // chains_n
+  g: number | null; // change_7d
+  y: number; // has_token (0 or 1)
+}
+
 export interface RadarData {
   as_of: string;
   source: string;
@@ -202,6 +213,7 @@ export interface RadarData {
   category_benchmarks: CategoryBenchmark[];
   cat_odds_map: Record<string, { pos: number; total: number }>;
   peers: PeerPoint[];
+  universe: UniversePoint[];
   rows: RadarRow[];
   live: LiveRow[];
   excluded: ExcludedRow[];
@@ -567,10 +579,22 @@ function fitModels(snapshot: Snapshot, model: ModelConstants) {
     chains_n: p.chains.length,
   }));
 
+  const universePoints: UniversePoint[] = cleanUniverse.map((p) => ({
+    s: p.slug,
+    c: p.category ?? 'Other',
+    t: p.tvl_usd,
+    a: ageFor(p),
+    l: p.listed_at ? 1 : 0,
+    n: p.chains.length,
+    g: p.change_7d,
+    y: hasToken(p),
+  }));
+
   return {
     validation,
     catStats: fullOdds.catStats,
     peerPoints,
+    universePoints,
     predictProtocol,
   };
 }
@@ -598,7 +622,10 @@ function gasProfile(chain: string): GasProfile {
 }
 
 function farmCapital(tvlUsd: number): number {
-  return tvlUsd >= 50_000_000 ? 1000 : 250;
+  if (tvlUsd >= 1_000_000_000) return 5000;
+  if (tvlUsd >= 250_000_000) return 2500;
+  if (tvlUsd >= 50_000_000) return 1000;
+  return 250;
 }
 
 function holdDaysFor(age: number | null, change7d: number | null): number {
@@ -929,6 +956,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     category_benchmarks: categoryBenchmarks,
     cat_odds_map: fitted.catStats,
     peers: fitted.peerPoints,
+    universe: fitted.universePoints,
     rows: board.map((r) => ({
       rank: r.rank,
       rank_low: r.rank_low,
