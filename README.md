@@ -7,9 +7,9 @@
 Built for [make.fun's Token Launch Radar bounty](https://make.fun/bounty/token-radar-01).
 
 ## Architecture
-- `lib/model.ts`: Calibrates empirical `mcap_usd / tvl_usd` multiples by category from all live-token peers in `snapshot.json` (empirical Bayes shrinkage toward the snapshot median), scores all 40 watchlist protocols plus 138 clean early pre-token protocols (`< $50M` TVL) using TVL, 7-day momentum, pre-token maturity, and multi-chain breadth, and derives chain-, TVL-, and category-specific farm plans.
+- `lib/model.ts`: Two-stage empirical model (`empirical-v3-2stage`) accounting for all 758 snapshot protocols (`40` watchlist, `20` parent-linked >=$50M, `138` early <$50M, `402` live, `158` CEX/infra/wrapped excluded). Stage A fits a Huber-weighted Ridge power-law size curve on `119` priced peers (5-fold OOS R² `+0.126` vs `-0.037` naive `0.25x` baseline, plus split-half holdout validation). Stage B fits an IRLS L2 Logistic token-odds model across `442` clean protocols (`OOS AUC 0.741`, `Brier 0.203`). Stage C computes pro-rata costed farm economics (gas + 4% opportunity cost, hours, net `$/hr`, and verdict) and step-by-step plans.
 - `main.ts`: Deterministic Node 22 entrypoint (stdlib only) producing `/output/board.json`, `/output/data.js`, `/output/dashboard/`, `/output/screenshots/`, and `/output/dossier.json`.
-- `dashboard/`: Zero-network terminal UI with live peer benchmark cards, multi-facet filters (tier, search, category, chain), interactive Model Sandbox sliders, sortable columns, and a detail drawer with browser-side valuation parity verification.
+- `dashboard/`: Zero-network terminal UI (`56.9 KB`) with an inline SVG size-curve scatter plot, 758-protocol universe reconciliation, browser-side Huber refit parity, 3-protocol side-by-side comparison, Refit Sandbox sliders, and costed farm plan drawer.
 
 ## Run locally
 

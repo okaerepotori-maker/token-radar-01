@@ -86,5 +86,5 @@ writeFileSync(
 );
 
 process.stdout.write(
-  `token radar (${radar.model_version}): ${snapshot.protocols.length} protocols, ${radar.watchlist_size} watchlist, ${board.length} ranked (${radar.early_size} early), ${radar.live_size} live peers; dashboard ${dashFiles.length} files, ${shots.length} screenshots\n`,
+  `token radar (${radar.model_version}): ${radar.audit.total} protocols (${radar.audit.watchlist} wl, ${radar.audit.parent_linked} sub, ${radar.audit.early_below_floor} early, ${radar.audit.live_token_total} live, ${radar.audit.excluded_cex + radar.audit.excluded_infra_wrapped} excl); dashboard ${dashFiles.length} files, ${shots.length} screenshots\n`,
 );
